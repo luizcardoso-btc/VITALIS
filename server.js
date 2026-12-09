@@ -16,6 +16,16 @@ const PROD = process.env.NODE_ENV === 'production';
 const CONSENT_VERSION = '2026-12-v1';
 const pool = new Pool({ connectionString: process.env.DATABASE_URL, ssl: process.env.PGSSL === '1' ? { rejectUnauthorized: false } : undefined, max: 10 });
 const q = (t, p) => pool.query(t, p);
+pool.on('error', e => console.error('Conexão com o banco caiu (o pool reconecta sozinho):', e.code || e.message));
+process.on('unhandledRejection', e => console.error('Erro não tratado:', e));
+
+// Estado da inicialização: o servidor sobe na hora e conecta ao banco em segundo plano.
+const STATE = { ready: false, step: 'iniciando', error: null, attempts: 0, since: new Date().toISOString() };
+function dbInfo() {
+  const raw = process.env.DATABASE_URL || '';
+  try { const u = new URL(raw); return { configured: true, host: u.hostname, port: u.port || '5432', database: u.pathname.slice(1) }; }
+  catch { return { configured: !!raw.trim(), host: null, valid: false }; }
+}
 
 const STAFF = ['admin', 'medico', 'nutri', 'personal'];
 const ROLE_LABEL = { admin: 'Gestão', medico: 'Médico', nutri: 'Nutricionista', personal: 'Personal', paciente: 'Paciente' };
@@ -31,6 +41,12 @@ app.use(helmet({
   } }
 }));
 app.use(express.json({ limit: '200kb' }));
+app.get('/healthz', (req, res) => res.json({
+  ok: STATE.ready, step: STATE.step, error: STATE.error, attempts: STATE.attempts, since: STATE.since,
+  db: dbInfo(), admin: { email: !!process.env.ADMIN_EMAIL, password: !!process.env.ADMIN_PASSWORD },
+  env: { NODE_ENV: process.env.NODE_ENV || null, PORT: process.env.PORT || null, node: process.version, commit: (process.env.RAILWAY_GIT_COMMIT_SHA || '').slice(0, 7) || null }
+}));
+app.use('/api', (req, res, next) => STATE.ready ? next() : bad(res, 'Sistema iniciando, tente de novo em instantes.', 503));
 app.use(express.static(path.join(__dirname, 'public'), { maxAge: PROD ? '1h' : 0, index: 'index.html' }));
 
 // ---------- utilidades ----------
@@ -363,23 +379,24 @@ app.get('/api/my/export', auth, patientOnly, wrap(async (req, res) => {
     patient: d.patient, days: d.days, measuresAndExams: d.entries.filter(e => e.type !== 'note'), messages: d.messages, workouts: d.workouts });
 }));
 
-app.get('/healthz', wrap(async (req, res) => { await q('select 1'); res.json({ ok: true }); }));
 app.use('/api', (req, res) => bad(res, 'Rota não encontrada', 404));
 app.get('*', (req, res) => res.sendFile(path.join(__dirname, 'public', 'index.html')));
 app.use((err, req, res, next) => { console.error(err); bad(res, 'Erro interno. Tente de novo.', 500); });
 
 // ---------- inicialização ----------
-async function boot() {
-  if (!process.env.DATABASE_URL) { console.error('Falta a variável DATABASE_URL (ligue o serviço ao Postgres).'); process.exit(1); }
-  for (let i = 1; ; i++) {
-    try { await q('select 1'); break; }
-    catch (e) {
-      if (i >= 20) throw e;
-      console.warn(`Banco ainda indisponível (${e.code || e.message}); tentativa ${i}/20, nova tentativa em 3s…`);
-      await new Promise(r => setTimeout(r, 3000));
-    }
+function listen() {
+  // Railway injeta PORT; também atende 3000/8080 para o caso de o domínio ter outra porta-alvo.
+  const ports = [...new Set([Number(PORT), 3000, 8080])];
+  for (const p of ports) {
+    app.listen(p, () => console.log('Vitalis no ar na porta', p))
+      .on('error', e => console.warn('Porta', p, 'indisponível:', e.code));
   }
-  await q(fs.readFileSync(path.join(__dirname, 'schema.sql'), 'utf8'));
+}
+async function initDb() {
+  if (!dbInfo().configured) throw Object.assign(new Error('Variável DATABASE_URL vazia: em Variables use ${{Postgres.DATABASE_URL}} (nome exato do serviço do banco).'), { code: 'NO_DATABASE_URL' });
+  STATE.step = 'conectando ao banco'; await q('select 1');
+  STATE.step = 'criando tabelas'; await q(fs.readFileSync(path.join(__dirname, 'schema.sql'), 'utf8'));
+  STATE.step = 'conta de gestão';
   const { ADMIN_EMAIL, ADMIN_PASSWORD, ADMIN_NAME } = process.env;
   const hasAdmin = (await q("select 1 from users where role='admin' limit 1")).rows[0];
   if (!hasAdmin) {
@@ -387,12 +404,18 @@ async function boot() {
     else console.warn('Nenhuma conta de gestão: defina ADMIN_EMAIL e ADMIN_PASSWORD e reinicie.');
   }
   await q('delete from sessions where expires_at<now()');
-  // Railway injeta PORT; também atende 3000/8080 para o caso de o domínio ter sido gerado com outra porta-alvo.
-  const ports = [...new Set([Number(PORT), 3000, 8080])];
-  for (const p of ports) {
-    app.listen(p, () => console.log('Vitalis no ar na porta', p))
-      .on('error', e => console.warn('Porta', p, 'indisponível:', e.code));
+}
+async function boot() {
+  listen();
+  for (;;) {
+    STATE.attempts++;
+    try { await initDb(); STATE.ready = true; STATE.step = 'pronto'; STATE.error = null; console.log('Banco conectado. Sistema pronto.'); return; }
+    catch (e) {
+      STATE.error = `${e.code || ''} ${e.message}`.replace(/postgres(ql)?:\/\/[^\s]+/gi, '[url]').trim();
+      console.error(`Falha ao preparar o banco (tentativa ${STATE.attempts}, etapa: ${STATE.step}):`, STATE.error);
+      await new Promise(r => setTimeout(r, Math.min(30000, 3000 * STATE.attempts)));
+    }
   }
 }
-if (require.main === module) boot().catch(e => { console.error('Falha ao iniciar:', e); process.exit(1); });
+if (require.main === module) boot();
 module.exports = { app, boot, pool };
