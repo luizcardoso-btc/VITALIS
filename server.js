@@ -371,6 +371,14 @@ app.use((err, req, res, next) => { console.error(err); bad(res, 'Erro interno. T
 // ---------- inicialização ----------
 async function boot() {
   if (!process.env.DATABASE_URL) { console.error('Falta a variável DATABASE_URL (ligue o serviço ao Postgres).'); process.exit(1); }
+  for (let i = 1; ; i++) {
+    try { await q('select 1'); break; }
+    catch (e) {
+      if (i >= 20) throw e;
+      console.warn(`Banco ainda indisponível (${e.code || e.message}); tentativa ${i}/20, nova tentativa em 3s…`);
+      await new Promise(r => setTimeout(r, 3000));
+    }
+  }
   await q(fs.readFileSync(path.join(__dirname, 'schema.sql'), 'utf8'));
   const { ADMIN_EMAIL, ADMIN_PASSWORD, ADMIN_NAME } = process.env;
   const hasAdmin = (await q("select 1 from users where role='admin' limit 1")).rows[0];
