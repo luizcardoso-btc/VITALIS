@@ -7,7 +7,7 @@ const bcrypt = require('bcryptjs');
 const helmet = require('helmet');
 const rateLimit = require('express-rate-limit');
 const { Pool, types } = require('pg');
-const { alertsFor, latestValues, isRedDay } = require('./alerts');
+const { alertsFor, latestValues, isRedDay, triage } = require('./alerts');
 
 types.setTypeParser(1082, v => v); // colunas date chegam como 'AAAA-MM-DD'
 
@@ -40,7 +40,7 @@ app.use(helmet({
     upgradeInsecureRequests: PROD ? [] : null
   } }
 }));
-app.use(express.json({ limit: '200kb' }));
+app.use(express.json({ limit: '1mb' }));
 app.get('/healthz', (req, res) => res.json({
   ok: STATE.ready, step: STATE.step, error: STATE.error, attempts: STATE.attempts, since: STATE.since,
   db: dbInfo(), admin: { email: !!process.env.ADMIN_EMAIL, password: !!process.env.ADMIN_PASSWORD },
@@ -141,7 +141,7 @@ app.post('/api/signup', loginLimit, wrap(async (req, res) => {
 
 app.get('/api/me', auth, wrap(async (req, res) => {
   const u = req.user;
-  res.json({ id: u.id, name: u.name, email: u.email, role: u.role, roleLabel: ROLE_LABEL[u.role], mustChange: u.must_change });
+  res.json({ id: u.id, name: u.name, email: u.email, role: u.role, roleLabel: ROLE_LABEL[u.role], mustChange: u.must_change, reg: u.reg, title: u.title });
 }));
 
 app.post('/api/password', auth, wrap(async (req, res) => {
@@ -154,18 +154,48 @@ app.post('/api/password', auth, wrap(async (req, res) => {
 }));
 
 // ---------- carregamento de dados do paciente ----------
+// Regras de alerta desligadas pela equipe clínica (cache em memória, recarregado ao alterar).
+let RULES_OFF = null;
+async function disabledRules(force) { if (!RULES_OFF || force) RULES_OFF = new Set((await q('select key from alert_rules where not active')).rows.map(r => r.key)); return RULES_OFF; }
+async function alertOpts(pid, workoutsN) {
+  const [meds, ls] = await Promise.all([q('select name from medications where patient_id=$1 and active', [pid]), q('select max(date) d from sessions_log where patient_id=$1', [pid])]);
+  return { disabled: await disabledRules(), meds: meds.rows, lastSession: ls.rows[0].d, hasWorkouts: workoutsN > 0 };
+}
 async function loadPatient(pid, { dayLimit = 120 } = {}) {
   const p = (await q('select * from patients where id=$1', [pid])).rows[0];
   if (!p) return null;
-  const [entries, days, messages, workouts] = await Promise.all([
+  const [entries, days, messages, workouts, plan, sessions, appts, encs, exreq, meds, photos, reviews, states] = await Promise.all([
     q('select e.*, u.name author from entries e left join users u on u.id=e.author_id where patient_id=$1 order by date desc, created_at desc limit 400', [pid]),
     q('select date,data,red,updated_at from days where patient_id=$1 order by date desc limit $2', [pid, dayLimit]),
-    q('select m.*, u.name author from messages m left join users u on u.id=m.author_id where patient_id=$1 order by created_at desc limit 100', [pid]),
-    q('select * from workouts where patient_id=$1 order by position, name', [pid])
+    q('select m.*, u.name author from messages m left join users u on u.id=m.author_id where patient_id=$1 order by created_at desc limit 200', [pid]),
+    q('select * from workouts where patient_id=$1 order by position, name', [pid]),
+    q('select m.*, u.name author from meal_plans m left join users u on u.id=m.author_id where patient_id=$1', [pid]),
+    q('select * from sessions_log where patient_id=$1 order by date desc, created_at desc limit 60', [pid]),
+    q('select a.*, u.name pro_name, u.reg pro_reg from appointments a left join users u on u.id=a.professional_id where patient_id=$1 order by starts_at nulls last', [pid]),
+    q('select e.*, u.name author, u.reg author_reg from encounters e left join users u on u.id=e.author_id where patient_id=$1 order by date desc, created_at desc limit 50', [pid]),
+    q('select * from exam_requests where patient_id=$1 order by created_at desc', [pid]),
+    q('select * from medications where patient_id=$1 order by active desc, created_at desc', [pid]),
+    q('select id, kind, date, ref, created_at from photos where patient_id=$1 order by created_at desc limit 60', [pid]),
+    q('select * from meal_reviews where patient_id=$1 order by date desc limit 100', [pid]),
+    q('select s.*, u.name assigned_name from alert_states s left join users u on u.id=s.assigned_to where patient_id=$1', [pid])
   ]);
-  const alerts = alertsFor(p, entries.rows, days.rows, today());
+  const opts = await alertOpts(pid, workouts.rows.length);
+  const alerts = alertsFor(p, entries.rows, days.rows, today(), opts);
+  const st = Object.fromEntries(states.rows.map(r => [r.akey, r]));
+  for (const a of alerts) { const x = st[a.akey]; a.assigned = x && x.assigned_to ? x.assigned_name : null; a.resolved = !!(x && x.resolved_at); }
   const lv = latestValues(entries.rows, days.rows);
-  return { patient: p, entries: entries.rows, days: days.rows, messages: messages.rows, workouts: workouts.rows, alerts, latest: lv.latest, latestAt: lv.at, hist: lv.hist };
+  return { patient: p, entries: entries.rows, days: days.rows, messages: messages.rows, workouts: workouts.rows, mealPlan: plan.rows[0] || null, sessions: sessions.rows,
+    appointments: appts.rows, encounters: encs.rows, examRequests: exreq.rows, medications: meds.rows, photos: photos.rows, mealReviews: reviews.rows,
+    alerts, latest: lv.latest, latestAt: lv.at, hist: lv.hist };
+}
+
+// Adesão dos últimos 7 dias: média de check-in feito, refeições registradas e treino nos dias de treino.
+function adherence(days, t) {
+  const last = days.filter(d => d.date > new Date(new Date(t) - 7 * 864e5).toISOString().slice(0, 10));
+  if (!last.length) return null;
+  let sum = 0;
+  for (const d of last) { const x = d.data || {}; const meals = x.meals ? Object.values(x.meals).filter(m => m && m.done).length : 0; const tasks = x.tasks ? Object.values(x.tasks).filter(Boolean).length : 0; sum += Math.min(1, 0.4 + Math.min(0.3, meals * 0.075) + Math.min(0.3, tasks * 0.06) + (x.dieta === 'plano' ? 0.15 : 0) + (x.treino === 'feito' ? 0.15 : 0)); }
+  return Math.round(sum / 7 * 100);
 }
 
 // ---------- equipe ----------
@@ -179,16 +209,21 @@ app.get('/api/patients', auth, staff, wrap(async (req, res) => {
     q('select patient_id, count(*)::int n from tasks where not done group by patient_id'),
     q('select patient_id, count(*)::int n from messages where from_patient and read_at is null group by patient_id')
   ]);
+  const off = await disabledRules();
+  const wk = new Set((await q('select distinct patient_id from workouts')).rows.map(r => r.patient_id));
+  const ls = Object.fromEntries((await q('select patient_id, max(date) d from sessions_log group by patient_id')).rows.map(r => [r.patient_id, r.d]));
+  const resolvedKeys = new Set((await q('select patient_id, akey from alert_states where resolved_at is not null')).rows.map(r => r.patient_id + '|' + r.akey));
+  const nextAp = Object.fromEntries((await q("select distinct on (patient_id) patient_id, starts_at, kind, role from appointments where starts_at > now() - interval '2 hours' and status in ('confirmada','solicitada') order by patient_id, starts_at")).rows.map(r => [r.patient_id, r]));
   const by = (rows, id) => rows.filter(r => r.patient_id === id);
   const cnt = (rows, id) => (rows.find(r => r.patient_id === id) || {}).n || 0;
   const t = today();
   res.json(ps.map(p => {
     const e = by(en.rows, p.id), d = by(dy.rows, p.id);
-    const alerts = alertsFor(p, e, d, t);
+    const alerts = alertsFor(p, e, d, t, { disabled: off, hasWorkouts: wk.has(p.id), lastSession: ls[p.id] }).filter(a => !resolvedKeys.has(p.id + '|' + a.akey));
     const lv = latestValues(e, d);
     const lastDay = d.map(x => x.date).sort().pop() || null;
     return { id: p.id, code: p.code, initials: p.initials, goal: p.goal, status: p.status, startDate: p.start_date, linked: !!p.user_id, invite: p.invite_code,
-      alerts, flags: cnt(fl.rows, p.id), tasks: cnt(tk.rows, p.id), unread: cnt(um.rows, p.id), lastDay, peso: lv.latest.peso ?? null };
+      alerts, flags: cnt(fl.rows, p.id), tasks: cnt(tk.rows, p.id), unread: cnt(um.rows, p.id), lastDay, peso: lv.latest.peso ?? null, pesoIni: (lv.hist.peso || [])[0] ? lv.hist.peso[0].v : null, adesao: adherence(d, t), next: nextAp[p.id] || null };
   }));
 }));
 
@@ -198,14 +233,14 @@ function patientBody(b) {
   if (!/^[A-ZÀ-Ú. ]{1,6}$/.test(initials)) return { err: 'Use só as iniciais (até 6 letras)' };
   if (IDENT.test(restrictions)) return { err: 'Remova CPF, telefone ou e-mail das observações' };
   const status = ['ativo', 'pausado', 'concluido'].includes(b.status) ? b.status : 'ativo';
-  return { code, initials, restrictions, status, sex: ['F', 'M'].includes(b.sex) ? b.sex : null, age: num(b.age), goal: str(b.goal, 40) || null, start: isDate(b.startDate) ? b.startDate : today() };
+  return { code, initials, restrictions, status, sex: ['F', 'M'].includes(b.sex) ? b.sex : null, age: num(b.age), height: num(b.height), allergies: str(b.allergies, 200), goal: str(b.goal, 40) || null, start: isDate(b.startDate) ? b.startDate : today() };
 }
 
 app.post('/api/patients', auth, staff, wrap(async (req, res) => {
   const v = patientBody(req.body); if (v.err) return bad(res, v.err);
   if ((await q('select 1 from patients where code=$1', [v.code])).rows[0]) return bad(res, 'Já existe um paciente com este código');
-  const r = await q('insert into patients(code,initials,sex,age,goal,start_date,restrictions,status,invite_code,created_by) values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) returning id, invite_code',
-    [v.code, v.initials, v.sex, v.age, v.goal, v.start, v.restrictions, v.status, inviteCode(), req.user.id]);
+  const r = await q('insert into patients(code,initials,sex,age,goal,start_date,restrictions,status,invite_code,created_by,height_cm,allergies) values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) returning id, invite_code',
+    [v.code, v.initials, v.sex, v.age, v.goal, v.start, v.restrictions, v.status, inviteCode(), req.user.id, v.height, v.allergies]);
   audit(req, 'patient_create', r.rows[0].id); res.json(r.rows[0]);
 }));
 
@@ -222,8 +257,8 @@ app.get('/api/patients/:id', auth, staff, wrap(async (req, res) => {
 
 app.patch('/api/patients/:id', auth, staff, wrap(async (req, res) => {
   const cur = (await q('select * from patients where id=$1', [req.params.id])).rows[0]; if (!cur) return bad(res, 'Não encontrado', 404);
-  const v = patientBody({ ...cur, startDate: cur.start_date, ...req.body, code: cur.code }); if (v.err) return bad(res, v.err);
-  await q('update patients set initials=$1,sex=$2,age=$3,goal=$4,start_date=$5,restrictions=$6,status=$7 where id=$8', [v.initials, v.sex, v.age, v.goal, v.start, v.restrictions, v.status, req.params.id]);
+  const v = patientBody({ ...cur, startDate: cur.start_date, height: cur.height_cm, ...req.body, code: cur.code }); if (v.err) return bad(res, v.err);
+  await q('update patients set initials=$1,sex=$2,age=$3,goal=$4,start_date=$5,restrictions=$6,status=$7,height_cm=$8,allergies=$9 where id=$10', [v.initials, v.sex, v.age, v.goal, v.start, v.restrictions, v.status, v.height, v.allergies, req.params.id]);
   audit(req, 'patient_update', req.params.id); res.json({ ok: true });
 }));
 
@@ -303,7 +338,7 @@ app.delete('/api/workouts/:id', auth, staff, wrap(async (req, res) => {
 
 // ---------- gestão ----------
 app.get('/api/staff', auth, admin, wrap(async (req, res) => {
-  res.json((await q("select id,name,email,role,active,must_change,created_at from users where role<>'paciente' order by active desc, name")).rows);
+  res.json((await q("select id,name,email,role,active,must_change,created_at,reg,title from users where role<>'paciente' order by active desc, name")).rows);
 }));
 app.post('/api/staff', auth, admin, wrap(async (req, res) => {
   const email = str(req.body.email, 200).toLowerCase(), name = str(req.body.name, 80), role = req.body.role;
@@ -311,7 +346,7 @@ app.post('/api/staff', auth, admin, wrap(async (req, res) => {
   if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email) || !name) return bad(res, 'Informe nome e e-mail');
   if ((await q('select 1 from users where email=$1', [email])).rows[0]) return bad(res, 'E-mail já cadastrado');
   const temp = crypto.randomBytes(6).toString('base64url');
-  await q('insert into users(email,pass_hash,name,role,must_change) values($1,$2,$3,$4,true)', [email, await bcrypt.hash(temp, 11), name, role]);
+  await q('insert into users(email,pass_hash,name,role,must_change,reg,title) values($1,$2,$3,$4,true,$5,$6)', [email, await bcrypt.hash(temp, 11), name, role, str(req.body.reg, 40) || null, str(req.body.title, 60) || null]);
   audit(req, 'staff_create', null, { email, role }); res.json({ tempPassword: temp });
 }));
 app.patch('/api/staff/:id', auth, admin, wrap(async (req, res) => {
@@ -335,9 +370,13 @@ app.get('/api/audit', auth, admin, wrap(async (req, res) => {
 app.get('/api/my', auth, patientOnly, wrap(async (req, res) => {
   const d = await loadPatient(req.patient.id, { dayLimit: 120 });
   const p = d.patient;
+  const team = (await q("select id,name,role,reg,title from users where active and role in ('medico','nutri','personal') order by role, name")).rows;
   res.json({
-    patient: { code: p.code, goal: p.goal, startDate: p.start_date, status: p.status },
-    days: d.days, workouts: d.workouts, messages: d.messages,
+    patient: { id: p.id, code: p.code, goal: p.goal, startDate: p.start_date, status: p.status, restrictions: p.restrictions, plan: p.plan || {}, sex: p.sex },
+    days: d.days, workouts: d.workouts, messages: d.messages, sessions: d.sessions,
+    mealPlan: d.mealPlan && d.mealPlan.sent_at ? { version: d.mealPlan.version, data: d.mealPlan.data, author: d.mealPlan.author, sentAt: d.mealPlan.sent_at } : null,
+    appointments: d.appointments.filter(a => a.status !== 'cancelada').map(a => ({ id: a.id, role: a.role, kind: a.kind, startsAt: a.starts_at, modality: a.modality, status: a.status, videoUrl: a.video_url, pre: a.pre, summary: a.summary, pro: a.pro_name, proReg: a.pro_reg })),
+    examRequests: d.examRequests, medications: d.medications.filter(m => m.active), photos: d.photos, mealReviews: d.mealReviews, team,
     measures: d.entries.filter(e => e.type !== 'note').map(e => ({ date: e.date, type: e.type, vals: e.vals, role: e.role })),
     latest: d.latest, latestAt: d.latestAt, hist: d.hist,
     alerts: d.alerts.filter(a => a.patientText).map(a => ({ sev: a.sev, text: a.patientText }))
@@ -345,6 +384,17 @@ app.get('/api/my', auth, patientOnly, wrap(async (req, res) => {
 }));
 
 const DAY_NUM = ['energia','humor','sonoQ','fome','agua','sono','min','pse','passos','peso','pas','pad','glicemia','series'];
+const smallObj = (o, maxKeys = 40) => (o && typeof o === 'object' && !Array.isArray(o) ? Object.fromEntries(Object.entries(o).slice(0, maxKeys)) : {});
+function cleanMeals(m) {
+  const out = {};
+  for (const [k, v] of Object.entries(smallObj(m, 12))) {
+    if (!/^[\w-]{1,40}$/.test(k) || !v || typeof v !== 'object') continue;
+    const choice = {}; for (const [g, i] of Object.entries(smallObj(v.choice, 12))) { const n = num(i); if (n != null) choice[str(g, 20)] = n; }
+    out[k] = { done: !!v.done, choice, fome: num(v.fome), sac: num(v.sac), nota: str(v.nota, 500), photo: typeof v.photo === 'string' && /^[0-9a-f-]{36}$/i.test(v.photo) ? v.photo : null, at: str(v.at, 30) || null };
+  }
+  return out;
+}
+const boolMap = o => Object.fromEntries(Object.entries(smallObj(o, 40)).filter(([k]) => /^[\w:-]{1,60}$/.test(k)).map(([k, v]) => [k, !!v]));
 app.put('/api/my/days/:date', auth, patientOnly, wrap(async (req, res) => {
   const date = req.params.date; if (!isDate(date) || date > maxDay()) return bad(res, 'Data inválida');
   const b = req.body || {}, data = {};
@@ -352,12 +402,17 @@ app.put('/api/my/days/:date', auth, patientOnly, wrap(async (req, res) => {
   if (['plano', 'parcial', 'fora'].includes(b.dieta)) data.dieta = b.dieta;
   if (['feito', 'parcial', 'nao', 'descanso'].includes(b.treino)) data.treino = b.treino;
   const tn = str(b.treinoNome, 40); if (tn) data.treinoNome = tn;
-  data.sint = (Array.isArray(b.sint) ? b.sint : []).filter(s => typeof s === 'string').slice(0, 12);
+  data.sint = (Array.isArray(b.sint) ? b.sint : []).filter(s => typeof s === 'string').slice(0, 16);
   data.notas = str(b.notas, 1000);
+  if (b.meals) data.meals = cleanMeals(b.meals);
+  if (b.tasks) data.tasks = boolMap(b.tasks);
+  if (b.meds) data.meds = boolMap(b.meds);
+  if (b.checkin) data.checkin = str(b.checkin, 30);
+  const tr = triage(data); if (b.checkin) data.triage = tr.level;
   const red = isRedDay(data);
   await q('insert into days(patient_id,date,data,red,updated_at) values($1,$2,$3,$4,now()) on conflict(patient_id,date) do update set data=excluded.data, red=excluded.red, updated_at=now()', [req.patient.id, date, JSON.stringify(data), red]);
   audit(req, 'day_save', req.patient.id, { date, red });
-  res.json({ ok: true, red });
+  res.json({ ok: true, red, triage: tr });
 }));
 
 app.post('/api/my/messages', auth, patientOnly, wrap(async (req, res) => {
@@ -376,9 +431,11 @@ app.get('/api/my/export', auth, patientOnly, wrap(async (req, res) => {
   audit(req, 'data_export', req.patient.id);
   res.setHeader('Content-Disposition', 'attachment; filename="vitalis-meus-dados.json"');
   res.json({ exportedAt: new Date().toISOString(), account: { name: req.user.name, email: req.user.email, consentAt: req.user.consent_at, consentVersion: req.user.consent_version },
-    patient: d.patient, days: d.days, measuresAndExams: d.entries.filter(e => e.type !== 'note'), messages: d.messages, workouts: d.workouts });
+    patient: d.patient, days: d.days, measuresAndExams: d.entries.filter(e => e.type !== 'note'), messages: d.messages, workouts: d.workouts,
+    mealPlan: d.mealPlan, trainingSessions: d.sessions, appointments: d.appointments, examRequests: d.examRequests, medications: d.medications });
 }));
 
+require('./v2')(app, { q, pool, auth, staff, admin, patientOnly, wrap, bad, audit, str, num, isDate, today, maxDay, IDENT, UUID, loadPatient, disabledRules, STAFF });
 app.use('/api', (req, res) => bad(res, 'Rota não encontrada', 404));
 app.get('*', (req, res) => res.sendFile(path.join(__dirname, 'public', 'index.html')));
 app.use((err, req, res, next) => { console.error(err); bad(res, 'Erro interno. Tente de novo.', 500); });

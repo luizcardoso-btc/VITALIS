@@ -119,3 +119,130 @@ create table if not exists audit (
   at timestamptz not null default now()
 );
 create index if not exists audit_at on audit(at desc);
+
+-- ===================== v2: protótipo completo =====================
+alter table users add column if not exists reg text;            -- CRM / CRN / CREF
+alter table users add column if not exists title text;          -- ex.: Diretor clínico
+alter table patients add column if not exists height_cm numeric;
+alter table patients add column if not exists allergies text;
+alter table patients add column if not exists plan jsonb not null default '{}';   -- fase, hábitos, metas
+alter table workouts add column if not exists days jsonb not null default '[]';  -- dias da semana (0=dom)
+alter table workouts add column if not exists note text;
+alter table workouts add column if not exists progression text;
+alter table workouts add column if not exists published_at timestamptz;
+
+create table if not exists meal_plans (
+  patient_id uuid primary key references patients(id) on delete cascade,
+  version int not null default 1,
+  data jsonb not null default '{}',
+  author_id uuid references users(id),
+  sent_at timestamptz,
+  updated_at timestamptz not null default now()
+);
+
+create table if not exists sessions_log (
+  id uuid primary key default gen_random_uuid(),
+  patient_id uuid not null references patients(id) on delete cascade,
+  date date not null,
+  workout_id uuid references workouts(id) on delete set null,
+  name text,
+  sets jsonb not null default '[]',
+  pse int,
+  minutes int,
+  created_at timestamptz not null default now()
+);
+create index if not exists sessions_log_patient on sessions_log(patient_id, date desc);
+
+create table if not exists photos (
+  id uuid primary key default gen_random_uuid(),
+  patient_id uuid not null references patients(id) on delete cascade,
+  kind text not null default 'meal',
+  date date,
+  ref text,
+  mime text not null,
+  data bytea not null,
+  created_at timestamptz not null default now()
+);
+create index if not exists photos_patient on photos(patient_id, created_at desc);
+
+create table if not exists meal_reviews (
+  patient_id uuid not null references patients(id) on delete cascade,
+  date date not null,
+  meal_id text not null,
+  rating text,
+  comment text,
+  author_id uuid references users(id),
+  created_at timestamptz not null default now(),
+  primary key (patient_id, date, meal_id)
+);
+
+create table if not exists appointments (
+  id uuid primary key default gen_random_uuid(),
+  patient_id uuid not null references patients(id) on delete cascade,
+  role text not null,
+  professional_id uuid references users(id),
+  kind text not null,
+  starts_at timestamptz,
+  modality text not null default 'video',
+  status text not null default 'confirmada',
+  video_url text,
+  pre jsonb not null default '{}',
+  summary jsonb not null default '{}',
+  requested_by_patient boolean not null default false,
+  created_at timestamptz not null default now()
+);
+create index if not exists appointments_patient on appointments(patient_id, starts_at);
+create index if not exists appointments_time on appointments(starts_at);
+
+create table if not exists encounters (
+  id uuid primary key default gen_random_uuid(),
+  patient_id uuid not null references patients(id) on delete cascade,
+  appointment_id uuid references appointments(id) on delete set null,
+  author_id uuid references users(id),
+  role text,
+  date date not null,
+  data jsonb not null default '{}',
+  finished_at timestamptz,
+  created_at timestamptz not null default now()
+);
+create index if not exists encounters_patient on encounters(patient_id, date desc);
+
+create table if not exists exam_requests (
+  id uuid primary key default gen_random_uuid(),
+  patient_id uuid not null references patients(id) on delete cascade,
+  encounter_id uuid references encounters(id) on delete set null,
+  items jsonb not null default '[]',
+  due date,
+  prep text,
+  status text not null default 'pendente',
+  scheduled text,
+  author_id uuid references users(id),
+  created_at timestamptz not null default now()
+);
+
+create table if not exists medications (
+  id uuid primary key default gen_random_uuid(),
+  patient_id uuid not null references patients(id) on delete cascade,
+  name text not null,
+  dose text,
+  schedule text,
+  active boolean not null default true,
+  author_id uuid references users(id),
+  created_at timestamptz not null default now()
+);
+
+create table if not exists alert_states (
+  patient_id uuid not null references patients(id) on delete cascade,
+  akey text not null,
+  assigned_to uuid references users(id) on delete set null,
+  resolved_by uuid references users(id) on delete set null,
+  resolved_at timestamptz,
+  primary key (patient_id, akey)
+);
+
+create table if not exists alert_rules (
+  key text primary key,
+  active boolean not null default true,
+  updated_by uuid references users(id),
+  updated_at timestamptz not null default now()
+);
