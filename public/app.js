@@ -97,8 +97,10 @@ function viewLogin() {
     <label class="f" for="lEmail">E-mail<input id="lEmail" type="email" autocomplete="username" inputmode="email" autocapitalize="none" required></label>
     ${pwField('lPw', 'Senha', 'current-password')}
     <button class="btn gold block" type="submit">Entrar</button><p id="lMsg" role="alert"></p>
-    <p class="muted" style="font-size:14px">Paciente novo? Abra o link de convite que a equipe enviou. Esqueceu a senha? Peça à gestão da Vitalis uma senha provisória.</p></form>`);
-  $('#lEmail').focus();
+    <p class="muted" style="font-size:14px">Paciente novo? Abra o link de convite que a equipe enviou. Esqueceu a senha? Peça à gestão da Vitalis uma senha provisória.</p></form>
+    <section class="demo-pick" aria-labelledby="dpT"><h3 id="dpT">Conheça o app</h3><p class="muted">Entre na demonstração, sem senha e com dados fictícios. Escolha como quer ver:</p>
+    <div class="demo-grid">${DEMO_ROLES.map(([r, l, d]) => `<button type="button" data-demo="${r}"><b>${l}</b><span>${d}</span></button>`).join('')}</div></section>`);
+  bindDemo(app);
   $('#fLogin').onsubmit = async e => {
     e.preventDefault(); const b = e.submitter || $('#fLogin button[type=submit]');
     if (!$('#lEmail').value.trim() || !$('#lPw').value) { $('#lMsg').innerHTML = '<span class="err">Preencha e-mail e senha.</span>'; return; }
@@ -107,6 +109,41 @@ function viewLogin() {
     catch (err) { $('#lMsg').innerHTML = `<span class="err">${esc(err.message)}</span>`; busy(b, false); }
   };
 }
+const DEMO_ROLES = [['paciente', 'Aluno', 'App em modo esporte'], ['medico', 'Médico', 'Painel e prontuário'], ['nutri', 'Nutricionista', 'Plano e diário'], ['personal', 'Personal', 'Montador de treino'], ['admin', 'Gestão', 'Equipe e acessos']];
+async function startDemo(role) {
+  try { await api('POST', '/api/demo/start', { role }); S.me = await api('GET', '/api/me'); S.my = null; S.pat = null; S.D = null; S.list = null; history.replaceState(null, '', homeOf(S.me)); route(); window.scrollTo(0, 0); }
+  catch (e) { toast(e.message, 1); }
+}
+function bindDemo(root) { root.querySelectorAll('[data-demo]').forEach(b => { b.onclick = () => startDemo(b.dataset.demo); }); }
+// Barra fixa da demonstração: mostra que os dados são fictícios e troca de papel com um toque.
+function demoBar() {
+  if (!S.me || !S.me.demo) return '';
+  return `<div class="demobar" role="region" aria-label="Demonstração"><span class="dl">DEMO</span><label class="sr" for="dRole">Ver como</label><select id="dRole">${DEMO_ROLES.map(([r, l]) => `<option value="${r}" ${S.me.role === r ? 'selected' : ''}>Ver como ${l}</option>`).join('')}</select><button type="button" id="dOut">Sair</button></div>`;
+}
+function bindDemoBar() { const s = $('#dRole'); if (!s) return; s.onchange = () => startDemo(s.value); $('#dOut').onclick = logout; }
+// Dicas que explicam cada tela durante a demonstração.
+const TIPS = {
+  hoje: 'Tela inicial do aluno: o dia do programa (de 90), a sequência de dias registrados, os anéis da semana e o treino do dia. Comece pelo botão "Registrar meu dia".',
+  treino: 'Fichas montadas pelo personal. Toque em um treino para começar: cada série marcada inicia o cronômetro de descanso.',
+  sessao: 'Treino em andamento: marque cada série. O descanso conta sozinho e, no fim, você informa o esforço. O personal vê tudo.',
+  diario: 'O diário leva 1 minuto: energia, sono, alimentação, água, treino, medidas e sintomas. Sintomas de alarme mostram na hora a orientação de emergência e avisam o médico.',
+  saude: 'Seus números: curva de peso, pressão, glicemia, composição corporal e exames lançados pela equipe, com alertas em linguagem simples.',
+  equipe: 'Chat direto com médico, nutricionista e personal, mais o download de todos os seus dados (LGPD).',
+  painel: 'Painel da equipe: pacientes ordenados por prioridade (alertas críticos primeiro), com mensagens e tarefas pendentes. Toque em um paciente para abrir o prontuário.',
+  p: 'Prontuário compartilhado: o que o médico, a nutricionista e o personal registram aparece para todos. Use as abas para ver o diário, lançar medidas e exames, montar o treino e conversar com o paciente.',
+  tarefas: 'Tarefas da sua função em todos os pacientes, com prazo. As vencidas aparecem em vermelho.',
+  equipeA: 'Só a gestão vê: cadastro de profissionais com senha provisória, troca de senha e desativação.',
+  acessos: 'Registro de acessos (LGPD): quem abriu ou alterou os dados de cada paciente, e quando.',
+  conta: 'Seus dados de acesso.'
+};
+function tipHTML(key) {
+  if (!S.me || !S.me.demo || !TIPS[key]) return '';
+  let off = {}; try { off = JSON.parse(sessionStorage.getItem('vtips') || '{}'); } catch (e) { /* opcional */ }
+  if (off[key]) return '';
+  return `<div class="tip" data-tip="${key}"><b>Como funciona</b><p>${TIPS[key]}</p><button type="button" aria-label="Fechar dica">Entendi</button></div>`;
+}
+function bindTips() { document.querySelectorAll('.tip button').forEach(b => { b.onclick = () => { const k = b.parentNode.dataset.tip; let off = {}; try { off = JSON.parse(sessionStorage.getItem('vtips') || '{}'); off[k] = 1; sessionStorage.setItem('vtips', JSON.stringify(off)); } catch (e) { /* opcional */ } b.parentNode.remove(); }; }); }
+
 const TERMO = `<div class="legal" tabindex="0"><b>Termo de consentimento (LGPD, versão 2026-12-v1)</b><br>Autorizo a Vitalis a tratar meus dados de saúde (diário, medidas, exames, treinos e mensagens) com a finalidade exclusiva de acompanhamento no programa VitaFlow 90D, pela equipe de saúde responsável (médico, nutricionista e personal). Os dados não são vendidos nem compartilhados com terceiros para publicidade. Posso baixar todos os meus dados a qualquer momento pelo app e pedir correção ou exclusão à equipe. Todo acesso da equipe aos meus dados fica registrado. Os dados ficam em servidores de nuvem contratados pela Vitalis, que podem estar fora do Brasil, com criptografia em trânsito e acesso restrito; concordo com essa transferência internacional (LGPD, art. 33). O app não substitui atendimento de emergência: em caso de urgência ligo 192.</div>`;
 async function viewSignup(code) {
   let info = null, msg = '';
@@ -155,8 +192,8 @@ async function loadMy(force) { if (!S.my || force) S.my = await api('GET', '/api
 function sportShell(tab, body) {
   const unread = (S.my.messages || []).filter(m => !m.from_patient && !m.read_at).length;
   const tabs = [['hoje', 'Hoje'], ['treino', 'Treino'], ['diario', 'Diário'], ['saude', 'Saúde'], ['equipe', 'Equipe']];
-  app.innerHTML = `<main class="sp">${body}</main><nav class="nav" aria-label="Navegação">${tabs.map(([k, l]) => `<a href="#/${k}" class="${tab === k ? 'on' : ''}" ${tab === k ? 'aria-current="page"' : ''}>${icon(k)}${l}${k === 'equipe' && unread ? `<span class="badge">${unread}</span>` : ''}</a>`).join('')}</nav><div id="timerSlot"></div>`;
-  drawCharts(); paintTimer();
+  app.innerHTML = `${demoBar()}<main class="sp">${tipHTML(tab === 'treino' && parts()[0] === 'sessao' ? 'sessao' : tab)}${body}</main><nav class="nav" aria-label="Navegação">${tabs.map(([k, l]) => `<a href="#/${k}" class="${tab === k ? 'on' : ''}" ${tab === k ? 'aria-current="page"' : ''}>${icon(k)}${l}${k === 'equipe' && unread ? `<span class="badge">${unread}</span>` : ''}</a>`).join('')}</nav><div id="timerSlot"></div>`;
+  drawCharts(); paintTimer(); bindDemoBar(); bindTips();
 }
 async function routeSport(p0) {
   try { await loadMy(!S.my); } catch (e) { app.innerHTML = `<main class="sp"><p class="err">${esc(e.message)}</p><button class="btn gold" id="out">Sair</button></main>`; $('#out').onclick = logout; return; }
@@ -358,8 +395,8 @@ function pwModal() {
 function teamShell(active, body) {
   const isAdmin = S.me.role === 'admin';
   const links = [['painel', 'Pacientes'], ['tarefas', 'Minhas tarefas'], ...(isAdmin ? [['equipe', 'Equipe'], ['acessos', 'Registro de acessos']] : []), ['conta', 'Minha conta']];
-  app.innerHTML = `<div class="tm"><aside class="side"><div class="brand">VITALIS</div>${links.map(([k, l]) => `<a href="#/${k}" class="${active === k ? 'on' : ''}">${l}</a>`).join('')}<div class="who"><b>${esc(S.me.name)}</b>${esc(ROLE[S.me.role])}</div></aside><main class="main">${body}</main></div>`;
-  drawCharts();
+  app.innerHTML = `<div class="tm"><aside class="side"><div class="brand">VITALIS</div>${links.map(([k, l]) => `<a href="#/${k}" class="${active === k ? 'on' : ''}">${l}</a>`).join('')}<div class="who"><b>${esc(S.me.name)}</b>${esc(ROLE[S.me.role])}</div></aside><main class="main">${demoBar()}${tipHTML(active === 'equipe' ? 'equipeA' : (parts()[0] === 'p' ? 'p' : active))}${body}</main></div>`;
+  drawCharts(); bindDemoBar(); bindTips();
 }
 function routeTeam(p0, p1, p2) {
   const v = { painel: tPainel, p: () => tPaciente(p1, p2 || 'resumo'), tarefas: tTarefas, equipe: tEquipe, acessos: tAcessos, conta: tConta }[p0];

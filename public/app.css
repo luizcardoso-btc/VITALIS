@@ -229,3 +229,31 @@ tr.click:hover td,tr.click:focus td{background:#f8f8f5}
 .exrow .f:first-child{grid-column:1/-1}
 }
 @media(prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
+
+/* ---------- demonstração ---------- */
+.demo-pick{width:100%;max-width:400px;margin-top:28px;padding-top:22px;border-top:1px solid #262626}
+.demo-pick h3{font:800 italic 26px 'Barlow Condensed',sans-serif;text-transform:uppercase;margin:0 0 4px;color:#FFD400}
+.demo-pick p{margin:0 0 12px;font-size:14px}
+.demo-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.demo-grid button{background:#141414;border:1px solid #333;border-radius:14px;padding:12px;text-align:left;color:#fff;min-height:64px}
+.demo-grid button:hover,.demo-grid button:focus-visible{border-color:#FFD400}
+.demo-grid button b{display:block;font-size:16px;color:#FFD400}
+.demo-grid button span{font-size:12px;color:#a3a3a3}
+.demo-grid button:first-child{grid-column:1/-1;background:#FFD400;border-color:#FFD400}
+.demo-grid button:first-child b{color:#000;font-size:18px}
+.demo-grid button:first-child span{color:#222}
+.auth-form{flex-direction:column}
+.demobar{position:sticky;top:0;z-index:30;display:flex;align-items:center;gap:8px;background:#FFD400;color:#000;padding:8px 12px calc(8px);padding-top:calc(8px + env(safe-area-inset-top,0px));margin:0 0 12px;border-radius:0 0 14px 14px}
+.sport .demobar{margin:0 0 12px}
+.demobar .dl{font:800 italic 18px 'Barlow Condensed',sans-serif;letter-spacing:.04em;background:#000;color:#FFD400;border-radius:8px;padding:2px 8px}
+.demobar select{flex:1;min-width:0;background:#000;color:#FFD400;border:0;border-radius:10px;padding:9px 10px;font-weight:700;font-size:15px;min-height:42px}
+.demobar button{background:transparent;border:2px solid #000;border-radius:10px;padding:8px 12px;font-weight:700;min-height:42px}
+.team .demobar{margin:-28px 0 18px;border-radius:0 0 14px 14px}
+.tip{position:relative;background:#FFF7C2;color:#111;border:2px solid #000;border-radius:16px;padding:14px 16px;margin-bottom:14px}
+.sport .tip{background:#1d1a05;color:#fff;border-color:#FFD400}
+.tip b{display:block;font:800 italic 18px 'Barlow Condensed',sans-serif;text-transform:uppercase;letter-spacing:.03em;color:inherit}
+.sport .tip b{color:#FFD400}
+.tip p{margin:4px 0 10px;font-size:15px;line-height:1.45}
+.tip button{background:#000;color:#FFD400;border:0;border-radius:10px;padding:8px 14px;font-weight:700;min-height:40px}
+.sport .tip button{background:#FFD400;color:#000}
+@media(max-width:860px){.team .demobar{margin:0 0 14px;border-radius:14px}}

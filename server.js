@@ -15,7 +15,14 @@ const PORT = process.env.PORT || 3000;
 const PROD = process.env.NODE_ENV === 'production';
 const CONSENT_VERSION = '2026-12-v1';
 const pool = new Pool({ connectionString: process.env.DATABASE_URL, ssl: process.env.PGSSL === '1' ? { rejectUnauthorized: false } : undefined, max: 10 });
-const q = (t, p) => pool.query(t, p);
+// Modo demonstração: as requisições marcadas usam o schema "demo" (dados fictícios, isolados dos reais).
+const { AsyncLocalStorage } = require('async_hooks');
+const ALS = new AsyncLocalStorage();
+const demoPool = new Pool({ connectionString: process.env.DATABASE_URL, ssl: process.env.PGSSL === '1' ? { rejectUnauthorized: false } : undefined, max: 4 });
+demoPool.on('connect', c => { c.query('set search_path to demo').catch(() => {}); });
+demoPool.on('error', e => console.error('Conexão demo caiu:', e.code || e.message));
+const isDemo = () => !!(ALS.getStore() || {}).demo;
+const q = (t, p) => (isDemo() ? demoPool : pool).query(t, p);
 pool.on('error', e => console.error('Conexão com o banco caiu (o pool reconecta sozinho):', e.code || e.message));
 process.on('unhandledRejection', e => console.error('Erro não tratado:', e));
 
@@ -47,6 +54,12 @@ app.get('/healthz', (req, res) => res.json({
   env: { NODE_ENV: process.env.NODE_ENV || null, PORT: process.env.PORT || null, node: process.version, commit: (process.env.RAILWAY_GIT_COMMIT_SHA || '').slice(0, 7) || null }
 }));
 app.use('/api', (req, res, next) => STATE.ready ? next() : bad(res, 'Sistema iniciando, tente de novo em instantes.', 503));
+// Decide se a requisição é da demonstração (cookie vm=demo). Login e cadastro reais sempre saem da demo.
+app.use((req, res, next) => {
+  let demo = (req.headers.cookie || '').split(/; */).includes('vm=demo');
+  if (demo && /^\/api\/(login|signup)$/.test(req.path)) { demo = false; res.clearCookie('vm', { path: '/' }); }
+  ALS.run({ demo }, next);
+});
 app.use(express.static(path.join(__dirname, 'public'), { maxAge: PROD ? '1h' : 0, index: 'index.html' }));
 
 // ---------- utilidades ----------
@@ -109,7 +122,7 @@ app.post('/api/login', loginLimit, wrap(async (req, res) => {
 
 app.post('/api/logout', wrap(async (req, res) => {
   const t = cookie(req, 'vs'); if (t) await q('delete from sessions where token_hash=$1', [sha(t)]);
-  res.clearCookie('vs', { path: '/' }); res.json({ ok: true });
+  res.clearCookie('vs', { path: '/' }); res.clearCookie('vm', { path: '/' }); res.json({ ok: true });
 }));
 
 app.get('/api/invite/:code', loginLimit, wrap(async (req, res) => {
@@ -124,6 +137,7 @@ app.post('/api/signup', loginLimit, wrap(async (req, res) => {
   if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return bad(res, 'E-mail inválido');
   if (pw.length < 8) return bad(res, 'A senha precisa ter pelo menos 8 caracteres');
   if (!name) return bad(res, 'Informe como quer ser chamado');
+  if (isDemo()) return bad(res, 'Cadastro indisponível na demonstração', 403);
   const client = await pool.connect();
   try {
     await client.query('begin');
@@ -141,10 +155,11 @@ app.post('/api/signup', loginLimit, wrap(async (req, res) => {
 
 app.get('/api/me', auth, wrap(async (req, res) => {
   const u = req.user;
-  res.json({ id: u.id, name: u.name, email: u.email, role: u.role, roleLabel: ROLE_LABEL[u.role], mustChange: u.must_change, reg: u.reg, title: u.title });
+  res.json({ id: u.id, name: u.name, email: u.email, role: u.role, roleLabel: ROLE_LABEL[u.role], mustChange: u.must_change, reg: u.reg, title: u.title, demo: isDemo() });
 }));
 
 app.post('/api/password', auth, wrap(async (req, res) => {
+  if (isDemo()) return bad(res, 'Na demonstração não é possível trocar a senha', 403);
   const cur = String(req.body.current || ''), next = String(req.body.next || '');
   if (next.length < 8) return bad(res, 'A nova senha precisa ter pelo menos 8 caracteres');
   if (!(await bcrypt.compare(cur, req.user.pass_hash))) return bad(res, 'Senha atual incorreta');
@@ -435,6 +450,7 @@ app.get('/api/my/export', auth, patientOnly, wrap(async (req, res) => {
     mealPlan: d.mealPlan, trainingSessions: d.sessions, appointments: d.appointments, examRequests: d.examRequests, medications: d.medications });
 }));
 
+const DEMO = require('./demo')({ app, ALS, demoPool, q, wrap, bad, startSession, cookie, PROD });
 require('./v2')(app, { q, pool, auth, staff, admin, patientOnly, wrap, bad, audit, str, num, isDate, today, maxDay, IDENT, UUID, loadPatient, disabledRules, STAFF });
 app.use('/api', (req, res) => bad(res, 'Rota não encontrada', 404));
 app.get('*', (req, res) => res.sendFile(path.join(__dirname, 'public', 'index.html')));
@@ -462,11 +478,15 @@ async function initDb() {
   }
   await q('delete from sessions where expires_at<now()');
 }
+function startDemo() {
+  const run = () => DEMO.reset().catch(e => console.error('Falha ao preparar a demonstração:', e.message));
+  run(); setInterval(run, 6 * 3600e3).unref();
+}
 async function boot() {
   listen();
   for (;;) {
     STATE.attempts++;
-    try { await initDb(); STATE.ready = true; STATE.step = 'pronto'; STATE.error = null; console.log('Banco conectado. Sistema pronto.'); return; }
+    try { await initDb(); startDemo(); STATE.ready = true; STATE.step = 'pronto'; STATE.error = null; console.log('Banco conectado. Sistema pronto.'); return; }
     catch (e) {
       STATE.error = `${e.code || ''} ${e.message}`.replace(/postgres(ql)?:\/\/[^\s]+/gi, '[url]').trim();
       console.error(`Falha ao preparar o banco (tentativa ${STATE.attempts}, etapa: ${STATE.step}):`, STATE.error);
