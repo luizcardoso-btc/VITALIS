@@ -39,10 +39,10 @@ module.exports = (app, X) => {
   const n1 = v => { const n = num(v); return n == null ? null : Math.round(n * 10) / 10; };
   function cleanMealPlan(b) {
     const calc = b.calc && typeof b.calc === 'object' ? Object.fromEntries(['peso', 'altura', 'idade', 'fator', 'deficit', 'protKg', 'gordKg', 'tmb', 'get', 'kcal', 'prot', 'carb', 'gord'].map(k => [k, n1(b.calc[k])]).concat([['sexo', b.calc.sexo === 'M' ? 'M' : 'F']])) : null;
-    const meals = arr(b.meals, 8).map((m, i) => ({
+    const meals = arr(b.meals, 10).map((m, i) => ({
       id: /^[\w-]{1,40}$/.test(m.id || '') ? m.id : 'm' + crypto.randomBytes(3).toString('hex') + i,
       time: str(m.time, 5), name: str(m.name, 40) || 'Refeição',
-      items: arr(m.items, 15).map(x => ({ food: str(x.food, 60), qty: str(x.qty, 30), kcal: n1(x.kcal), prot: n1(x.prot), carb: n1(x.carb), gord: n1(x.gord) })).filter(x => x.food),
+      items: arr(m.items, 20).map(x => ({ food: str(x.food, 60), qty: str(x.qty, 30), g: n1(x.g), fid: str(x.fid, 12) || null, kcal: n1(x.kcal), prot: n1(x.prot), carb: n1(x.carb), gord: n1(x.gord), fib: n1(x.fib) })).filter(x => x.food),
       groups: arr(m.groups, 6).map(g => ({ name: str(g.name, 30), options: arr(g.options, 8).map(o => ({ label: str(o.label, 60), kcal: n1(o.kcal), prot: n1(o.prot) })).filter(o => o.label) })).filter(g => g.name && g.options.length),
       free: str(m.free, 160), note: str(m.note, 300)
     }));

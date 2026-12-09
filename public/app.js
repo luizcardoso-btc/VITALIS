@@ -130,6 +130,11 @@ const TIPS = {
   saude: 'Seus números: curva de peso, pressão, glicemia, composição corporal e exames lançados pela equipe, com alertas em linguagem simples.',
   equipe: 'Chat direto com médico, nutricionista e personal, mais o download de todos os seus dados (LGPD).',
   painel: 'Painel da equipe: pacientes ordenados por prioridade (alertas críticos primeiro), com mensagens e tarefas pendentes. Toque em um paciente para abrir o prontuário.',
+  painel360: 'Painel 360: risco cardiometabólico (IMC, HOMA-IR, TyG, síndrome metabólica), composição corporal, carga de treino (ACWR) e adesão, tudo calculado com o que médico, nutricionista e personal registram.',
+  clinica: 'Clínica: anamnese médica e esportiva com PAR-Q e liberação para o treino, exames com tendência e documentos (receita, pedido de exames, atestado) prontos para imprimir.',
+  nutricao: 'Nutrição: gasto energético com 7 equações, antropometria (Pollock, Durnin, Faulkner), montador de plano alimentar com base TACO e substituições automáticas, e o diário alimentar do paciente.',
+  performance: 'Performance: avaliação física (VO2, 1RM, zonas de FC), periodização, carga de treino e progressão de cargas calculada das séries que o aluno registra.',
+  plano: 'Plano terapêutico: metas da equipe com responsável e prazo; o progresso é calculado sozinho com os registros.',
   p: 'Prontuário compartilhado: o que o médico, a nutricionista e o personal registram aparece para todos. Use as abas para ver o diário, lançar medidas e exames, montar o treino e conversar com o paciente.',
   tarefas: 'Tarefas da sua função em todos os pacientes, com prazo. As vencidas aparecem em vermelho.',
   equipeA: 'Só a gestão vê: cadastro de profissionais com senha provisória, troca de senha e desativação.',
@@ -395,11 +400,11 @@ function pwModal() {
 function teamShell(active, body) {
   const isAdmin = S.me.role === 'admin';
   const links = [['painel', 'Pacientes'], ['tarefas', 'Minhas tarefas'], ...(isAdmin ? [['equipe', 'Equipe'], ['acessos', 'Registro de acessos']] : []), ['conta', 'Minha conta']];
-  app.innerHTML = `<div class="tm"><aside class="side"><div class="brand">VITALIS</div>${links.map(([k, l]) => `<a href="#/${k}" class="${active === k ? 'on' : ''}">${l}</a>`).join('')}<div class="who"><b>${esc(S.me.name)}</b>${esc(ROLE[S.me.role])}</div></aside><main class="main">${demoBar()}${tipHTML(active === 'equipe' ? 'equipeA' : (parts()[0] === 'p' ? 'p' : active))}${body}</main></div>`;
+  app.innerHTML = `<div class="tm"><aside class="side"><div class="brand">VITALIS</div>${links.map(([k, l]) => `<a href="#/${k}" class="${active === k ? 'on' : ''}">${l}</a>`).join('')}<div class="who"><b>${esc(S.me.name)}</b>${esc(ROLE[S.me.role])}</div></aside><main class="main">${demoBar()}${tipHTML(active === 'equipe' ? 'equipeA' : (parts()[0] === 'p' ? (TIPS[parts()[2]] ? parts()[2] : 'p') : active))}${body}</main></div>`;
   drawCharts(); bindDemoBar(); bindTips();
 }
 function routeTeam(p0, p1, p2) {
-  const v = { painel: tPainel, p: () => tPaciente(p1, p2 || 'resumo'), tarefas: tTarefas, equipe: tEquipe, acessos: tAcessos, conta: tConta }[p0];
+  const v = { painel: tPainel, p: () => tPaciente(p1, p2 || ((window.VPRO && VPRO.home[S.me.role]) || 'resumo')), tarefas: tTarefas, equipe: tEquipe, acessos: tAcessos, conta: tConta }[p0];
   if (!v) return go('#/painel');
   v();
 }
@@ -463,15 +468,17 @@ async function tPaciente(id, tab) {
   const d = S.pat, p = d.patient;
   const dayN = p.start_date ? Math.min(90, Math.max(1, diff(p.start_date, today()) + 1)) : '–';
   const unread = d.messages.filter(m => m.from_patient && !m.read_at).length;
-  const T = [['resumo', 'Resumo'], ['diario', 'Diário'], ['registros', 'Registros'], ['treino', 'Treino'], ['mensagens', 'Mensagens' + (unread ? ` (${unread})` : '')], ['tarefas', 'Tarefas e sinalizações'], ['dados', 'Dados']];
-  const body = { resumo: tpResumo, diario: tpDiario, registros: tpRegistros, treino: tpTreino, mensagens: tpMsgs, tarefas: tpTarefas, dados: tpDados }[tab] || tpResumo;
+  const XT = (window.VPRO ? VPRO.tabs : []).filter(t => !t.roles || t.roles.includes(S.me.role));
+  const T = [...XT.map(t => [t.key, t.label]), ['resumo', 'Resumo'], ['diario', 'Diário'], ['registros', 'Registros'], ['treino', 'Fichas de treino'], ['mensagens', 'Mensagens' + (unread ? ` (${unread})` : '')], ['tarefas', 'Tarefas'], ['dados', 'Dados']];
+  const xt = XT.find(t => t.key === tab);
+  const body = xt ? xt.render : ({ resumo: tpResumo, diario: tpDiario, registros: tpRegistros, treino: tpTreino, mensagens: tpMsgs, tarefas: tpTarefas, dados: tpDados }[tab] || tpResumo);
   teamShell('painel', `<p style="margin:0 0 8px"><a href="#/painel" style="color:var(--mut);font-weight:600;text-decoration:none">← Pacientes</a></p>
     <div class="hd"><div><h1>${esc(p.code)} <span style="color:var(--mut);font-weight:500">${esc(p.initials)}</span></h1><p>${[p.goal, p.sex === 'M' ? 'Masculino' : p.sex === 'F' ? 'Feminino' : '', p.age ? p.age + ' anos' : '', 'Dia ' + dayN + ' de 90', p.user_id ? 'App ativo' : 'Sem app'].filter(Boolean).map(esc).join(' · ')}</p></div><button class="btn ghost" id="reload">Atualizar</button></div>
     ${p.restrictions ? `<p class="invite" style="margin:0 0 16px">${esc(p.restrictions)}</p>` : ''}
     <nav class="tabs">${T.map(([k, l]) => `<a href="#/p/${esc(id)}/${k}" class="${tab === k ? 'on' : ''}">${l}</a>`).join('')}</nav><div id="tp"></div>`);
   $('#tp').innerHTML = body(d); drawCharts();
   $('#reload').onclick = () => { S.pat = null; tPaciente(id, tab); };
-  const binder = { registros: bindRegistros, treino: bindTreino, mensagens: bindMsgs, tarefas: bindTarefas, dados: bindDados }[tab];
+  const binder = xt ? xt.bind : { registros: bindRegistros, treino: bindTreino, mensagens: bindMsgs, tarefas: bindTarefas, dados: bindDados }[tab];
   if (binder) binder(d);
 }
 const refreshPat = async () => { const id = S.pat.patient.id; S.pat = await api('GET', '/api/patients/' + id); route(); };
@@ -590,7 +597,7 @@ async function tEquipe() {
   app.querySelectorAll('[data-rs]').forEach(b => { b.onclick = async () => { const u = st.find(x => x.id === b.dataset.rs); try { const r = await api('PATCH', '/api/staff/' + u.id, { resetPassword: true }); await tEquipe(); $('#sfM').innerHTML = showTemp(u.email, r.tempPassword); } catch (err) { toast(err.message, 1); } }; });
   app.querySelectorAll('[data-ac]').forEach(b => { b.onclick = async () => { try { await api('PATCH', '/api/staff/' + b.dataset.ac, { active: b.dataset.on === '1' }); toast('Atualizado'); tEquipe(); } catch (err) { toast(err.message, 1); } }; });
 }
-const ACT = { login: 'Entrou', signup: 'Paciente criou conta', patient_view: 'Abriu ficha', patient_create: 'Cadastrou paciente', patient_update: 'Alterou dados', entry_create: 'Novo registro', entry_delete: 'Excluiu registro', message_send: 'Enviou mensagem', task_create: 'Criou tarefa', task_done: 'Concluiu tarefa', task_reopen: 'Reabriu tarefa', flag_create: 'Sinalizou', flag_resolve: 'Resolveu sinalização', workout_save: 'Salvou treino', workout_delete: 'Excluiu treino', staff_create: 'Criou profissional', staff_update: 'Alterou profissional', day_save: 'Paciente salvou diário', data_export: 'Paciente baixou dados', password_change: 'Trocou senha', invite_new: 'Gerou convite' };
+const ACT = { login: 'Entrou', signup: 'Paciente criou conta', patient_view: 'Abriu ficha', patient_create: 'Cadastrou paciente', patient_update: 'Alterou dados', entry_create: 'Novo registro', entry_delete: 'Excluiu registro', message_send: 'Enviou mensagem', task_create: 'Criou tarefa', task_done: 'Concluiu tarefa', task_reopen: 'Reabriu tarefa', flag_create: 'Sinalizou', flag_resolve: 'Resolveu sinalização', workout_save: 'Salvou treino', workout_delete: 'Excluiu treino', staff_create: 'Criou profissional', staff_update: 'Alterou profissional', day_save: 'Paciente salvou diário', data_export: 'Paciente baixou dados', password_change: 'Trocou senha', invite_new: 'Gerou convite', record_create: 'Criou ficha clínica', record_update: 'Alterou ficha clínica', record_delete: 'Excluiu ficha clínica', meal_plan_send: 'Enviou plano alimentar', meal_plan_save: 'Salvou plano alimentar', meal_review: 'Avaliou refeição' };
 async function tAcessos() {
   let a; try { a = await api('GET', '/api/audit'); } catch (e) { return teamShell('acessos', `<p class="err">${esc(e.message)}</p>`); }
   teamShell('acessos', `<div class="hd"><div><h1>Registro de acessos</h1><p>Quem viu ou alterou dados de cada paciente (LGPD). Últimos 300 eventos.</p></div></div><div class="panel"><div class="scroll"><table><thead><tr><th>Quando</th><th>Quem</th><th>Ação</th><th>Paciente</th></tr></thead><tbody>${a.map(x => `<tr><td style="white-space:nowrap">${fmtDT(x.at)}</td><td>${esc(x.name || '–')} <span style="color:var(--mut);font-size:13px">${esc(ROLE[x.role] || '')}</span></td><td>${esc(ACT[x.action] || x.action)}</td><td>${esc(x.code || '')}</td></tr>`).join('')}</tbody></table></div></div>`);
@@ -601,6 +608,9 @@ function tConta() {
   $('#caF').onsubmit = async e => { e.preventDefault(); try { await api('POST', '/api/password', { current: $('#caC').value, next: $('#caN').value }); $('#caM').innerHTML = '<span class="ok">Senha alterada.</span>'; } catch (err) { $('#caM').innerHTML = `<span class="err">${esc(err.message)}</span>`; } };
   $('#caOut').onclick = logout;
 }
+
+// Ponte para os módulos profissionais (pro.js): utilitários e estado compartilhados.
+window.V = { $, app, esc, api, toast, go, parts, busy, modal, today, addDays, diff, fmtD, fmtDT, nf, WD, ROLE, LBL, LIB, S, sevTag, refreshPat, drawCharts, route };
 
 window.addEventListener('beforeunload', e => { if (S.dirty) { e.preventDefault(); e.returnValue = ''; } });
 boot();

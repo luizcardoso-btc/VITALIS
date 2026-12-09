@@ -246,3 +246,17 @@ create table if not exists alert_rules (
   updated_by uuid references users(id),
   updated_at timestamptz not null default now()
 );
+
+-- v3: fichas estruturadas (anamneses, avaliações, antropometria, gasto energético, plano terapêutico, documentos)
+create table if not exists records (
+  id uuid primary key default gen_random_uuid(),
+  patient_id uuid not null references patients(id) on delete cascade,
+  kind text not null,
+  date date not null default current_date,
+  role text,
+  author_id uuid references users(id),
+  data jsonb not null default '{}',
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+create index if not exists records_patient on records(patient_id, kind, date desc);

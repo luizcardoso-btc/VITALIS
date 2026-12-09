@@ -179,7 +179,7 @@ async function alertOpts(pid, workoutsN) {
 async function loadPatient(pid, { dayLimit = 120 } = {}) {
   const p = (await q('select * from patients where id=$1', [pid])).rows[0];
   if (!p) return null;
-  const [entries, days, messages, workouts, plan, sessions, appts, encs, exreq, meds, photos, reviews, states] = await Promise.all([
+  const [entries, days, messages, workouts, plan, sessions, appts, encs, exreq, meds, photos, reviews, states, recs] = await Promise.all([
     q('select e.*, u.name author from entries e left join users u on u.id=e.author_id where patient_id=$1 order by date desc, created_at desc limit 400', [pid]),
     q('select date,data,red,updated_at from days where patient_id=$1 order by date desc limit $2', [pid, dayLimit]),
     q('select m.*, u.name author from messages m left join users u on u.id=m.author_id where patient_id=$1 order by created_at desc limit 200', [pid]),
@@ -192,7 +192,8 @@ async function loadPatient(pid, { dayLimit = 120 } = {}) {
     q('select * from medications where patient_id=$1 order by active desc, created_at desc', [pid]),
     q('select id, kind, date, ref, created_at from photos where patient_id=$1 order by created_at desc limit 60', [pid]),
     q('select * from meal_reviews where patient_id=$1 order by date desc limit 100', [pid]),
-    q('select s.*, u.name assigned_name from alert_states s left join users u on u.id=s.assigned_to where patient_id=$1', [pid])
+    q('select s.*, u.name assigned_name from alert_states s left join users u on u.id=s.assigned_to where patient_id=$1', [pid]),
+    q('select r.*, u.name author from records r left join users u on u.id=r.author_id where patient_id=$1 order by date desc, created_at desc limit 300', [pid])
   ]);
   const opts = await alertOpts(pid, workouts.rows.length);
   const alerts = alertsFor(p, entries.rows, days.rows, today(), opts);
@@ -200,7 +201,7 @@ async function loadPatient(pid, { dayLimit = 120 } = {}) {
   for (const a of alerts) { const x = st[a.akey]; a.assigned = x && x.assigned_to ? x.assigned_name : null; a.resolved = !!(x && x.resolved_at); }
   const lv = latestValues(entries.rows, days.rows);
   return { patient: p, entries: entries.rows, days: days.rows, messages: messages.rows, workouts: workouts.rows, mealPlan: plan.rows[0] || null, sessions: sessions.rows,
-    appointments: appts.rows, encounters: encs.rows, examRequests: exreq.rows, medications: meds.rows, photos: photos.rows, mealReviews: reviews.rows,
+    appointments: appts.rows, encounters: encs.rows, examRequests: exreq.rows, medications: meds.rows, photos: photos.rows, mealReviews: reviews.rows, records: recs.rows,
     alerts, latest: lv.latest, latestAt: lv.at, hist: lv.hist };
 }
 
@@ -283,7 +284,7 @@ app.post('/api/patients/:id/invite', auth, staff, wrap(async (req, res) => {
   audit(req, 'invite_new', req.params.id); res.json(r.rows[0]);
 }));
 
-const VAL_KEYS = ['peso','gordura','massaMagra','cintura','pas','pad','glicemia','hba1c','tg','ldl','hdl','tfge','vitd'];
+const VAL_KEYS = ['peso','gordura','massaMagra','cintura','quadril','pas','pad','fc','glicemia','hba1c','insulina','homa','ct','ldl','hdl','tg','tgo','tgp','ggt','creat','tfge','ureia','hb','ferritina','tsh','t4l','vitd','b12','pcr'];
 app.post('/api/patients/:id/entries', auth, staff, wrap(async (req, res) => {
   const type = req.body.type, text = str(req.body.text, 4000), date = req.body.date;
   if (!['note', 'measure', 'exam'].includes(type)) return bad(res, 'Tipo inválido');
@@ -447,11 +448,12 @@ app.get('/api/my/export', auth, patientOnly, wrap(async (req, res) => {
   res.setHeader('Content-Disposition', 'attachment; filename="vitalis-meus-dados.json"');
   res.json({ exportedAt: new Date().toISOString(), account: { name: req.user.name, email: req.user.email, consentAt: req.user.consent_at, consentVersion: req.user.consent_version },
     patient: d.patient, days: d.days, measuresAndExams: d.entries.filter(e => e.type !== 'note'), messages: d.messages, workouts: d.workouts,
-    mealPlan: d.mealPlan, trainingSessions: d.sessions, appointments: d.appointments, examRequests: d.examRequests, medications: d.medications });
+    mealPlan: d.mealPlan, trainingSessions: d.sessions, appointments: d.appointments, examRequests: d.examRequests, medications: d.medications, clinicalRecords: d.records });
 }));
 
 const DEMO = require('./demo')({ app, ALS, demoPool, q, wrap, bad, startSession, cookie, PROD });
 require('./v2')(app, { q, pool, auth, staff, admin, patientOnly, wrap, bad, audit, str, num, isDate, today, maxDay, IDENT, UUID, loadPatient, disabledRules, STAFF });
+require('./records')(app, { q, auth, staff, wrap, bad, audit, num, isDate, IDENT, VAL_KEYS });
 app.use('/api', (req, res) => bad(res, 'Rota não encontrada', 404));
 app.get('*', (req, res) => res.sendFile(path.join(__dirname, 'public', 'index.html')));
 app.use((err, req, res, next) => { console.error(err); bad(res, 'Erro interno. Tente de novo.', 500); });
