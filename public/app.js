@@ -57,12 +57,13 @@ function drawCharts() {
     const y = v => m.t + (H - m.t - m.b) * (1 - (v - lo) / Math.max(1, hi - lo));
     const line = pts.map((p, i) => `${i ? 'L' : 'M'}${x(p.d).toFixed(1)},${y(p.v).toFixed(1)}`).join('');
     const area = `${line}L${x(pts[pts.length - 1].d).toFixed(1)},${H - m.b}L${m.l},${H - m.b}Z`;
-    const ink = dark ? '#C9A962' : '#4E5B4F', grid = dark ? '#262b26' : '#e6e7e0', txt = dark ? '#9da39b' : '#5b605a';
+    const ink = dark ? '#FFD400' : '#000000', grid = dark ? '#262626' : '#e6e6e0', txt = dark ? '#a3a3a3' : '#5b5b5b';
+    const fill = dark ? '#FFD400' : '#FFD400';
     const ticks = [lo, (lo + hi) / 2, hi].map(v => `<line x1="${m.l}" x2="${W - m.r}" y1="${y(v)}" y2="${y(v)}" stroke="${grid}"/><text x="${m.l - 8}" y="${y(v) + 4}" text-anchor="end" font-size="12" fill="${txt}">${nf(v, 0)}</text>`).join('');
     const last = pts[pts.length - 1];
     const lastX = x(last.d); let prevX = -1e9;
     const xl = pts.filter((p, i) => { const px = x(p.d); const keep = i === pts.length - 1 || (px - prevX >= 52 && lastX - px >= 52); if (keep) prevX = px; return keep; }).map(p => `<text x="${x(p.d)}" y="${H - 6}" text-anchor="middle" font-size="12" fill="${txt}">${fmtD(p.d)}</text>`).join('');
-    el.innerHTML = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Evolução do peso"><defs><linearGradient id="g${el.id}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${ink}" stop-opacity=".35"/><stop offset="1" stop-color="${ink}" stop-opacity="0"/></linearGradient></defs>${ticks}<path d="${area}" fill="url(#g${el.id})"/><path d="${line}" fill="none" stroke="${ink}" stroke-width="3" stroke-linejoin="round"/>${pts.map(p => `<circle cx="${x(p.d)}" cy="${y(p.v)}" r="3.5" fill="${ink}"/>`).join('')}<circle cx="${lastX}" cy="${y(last.v)}" r="6" fill="${ink}" stroke="${dark ? '#0B0D0B' : '#fff'}" stroke-width="2"/>${xl}</svg>`;
+    el.innerHTML = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Evolução do peso"><defs><linearGradient id="g${el.id}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${fill}" stop-opacity="${dark ? .35 : .55}"/><stop offset="1" stop-color="${fill}" stop-opacity="0"/></linearGradient></defs>${ticks}<path d="${area}" fill="url(#g${el.id})"/><path d="${line}" fill="none" stroke="${ink}" stroke-width="3" stroke-linejoin="round"/>${pts.map(p => `<circle cx="${x(p.d)}" cy="${y(p.v)}" r="3.5" fill="${ink}"/>`).join('')}<circle cx="${lastX}" cy="${y(last.v)}" r="6" fill="${ink}" stroke="${dark ? '#000' : '#fff'}" stroke-width="2"/>${xl}</svg>`;
   });
 }
 window.addEventListener('resize', () => { clearTimeout(window.__rz); window.__rz = setTimeout(drawCharts, 150); });
@@ -84,7 +85,7 @@ function route() {
 }
 
 // ---------- login / cadastro ----------
-const ART = `<svg viewBox="0 0 600 600" preserveAspectRatio="xMidYMid slice" aria-hidden="true">${Array.from({ length: 9 }, (_, i) => `<path d="M${-200 + i * 90} 700 L${200 + i * 90} -100" stroke="#B99B5E" stroke-opacity="${(0.08 + i * 0.03).toFixed(2)}" stroke-width="${18 + i * 4}"/>`).join('')}<path d="M80 380 H200 L240 300 L300 460 L345 340 H560" fill="none" stroke="#F5F5F2" stroke-opacity=".5" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+const ART = `<svg viewBox="0 0 600 600" preserveAspectRatio="xMidYMid slice" aria-hidden="true">${Array.from({ length: 9 }, (_, i) => `<path d="M${-200 + i * 90} 700 L${200 + i * 90} -100" stroke="#000" stroke-opacity="${(0.05 + i * 0.012).toFixed(3)}" stroke-width="${18 + i * 4}"/>`).join('')}</svg>`;
 function authShell(form) {
   document.body.className = 'sport';
   app.innerHTML = `<div class="auth"><div class="auth-art">${ART}<div class="brand">VITALIS<small>Saúde Metabólica &amp; Performance</small></div><div class="claim"><h1>Mais energia.<br>Mais performance.<br>Mais vida.</h1><p>VitaFlow 90D: médico, nutricionista e personal acompanhando você todos os dias.</p></div></div><div class="auth-form">${form}</div></div>`;
@@ -178,7 +179,7 @@ function stats() {
   if (doneNames.length && my.workouts.length) { const i = my.workouts.findIndex(w => w.name === doneNames[0].data.treinoNome); next = my.workouts[(i + 1) % my.workouts.length]; }
   return { byDate, dayN, streak, last7, treinos, plano, sono: avg('sono'), agua: avg('agua'), next, todayDone: !!byDate[t], todayData: byDate[t] };
 }
-const ring = (val, max, label, txt, color) => { const r = 26, c = 2 * Math.PI * r, p = Math.max(0, Math.min(1, (val || 0) / max)); return `<div class="ring"><svg viewBox="0 0 64 64" aria-hidden="true"><circle cx="32" cy="32" r="${r}" fill="none" stroke="#232823" stroke-width="7"/><circle cx="32" cy="32" r="${r}" fill="none" stroke="${color}" stroke-width="7" stroke-linecap="round" stroke-dasharray="${(c * p).toFixed(1)} ${c.toFixed(1)}" transform="rotate(-90 32 32)"/></svg><b>${txt}</b><span>${label}</span></div>`; };
+const ring = (val, max, label, txt, color) => { const r = 26, c = 2 * Math.PI * r, p = Math.max(0, Math.min(1, (val || 0) / max)); return `<div class="ring"><svg viewBox="0 0 64 64" aria-hidden="true"><circle cx="32" cy="32" r="${r}" fill="none" stroke="#262626" stroke-width="7"/><circle cx="32" cy="32" r="${r}" fill="none" stroke="${color}" stroke-width="7" stroke-linecap="round" stroke-dasharray="${(c * p).toFixed(1)} ${c.toFixed(1)}" transform="rotate(-90 32 32)"/></svg><b>${txt}</b><span>${label}</span></div>`; };
 const alertsHTML = list => list.map(a => `<div class="alert ${a.sev}"><div>${a.sev === 'crit' ? '<b>Atenção</b>' : ''}${esc(a.text)}</div></div>`).join('');
 const letterOf = w => esc((w.name.trim().split(/\s+/).pop() || 'T').slice(0, 1).toUpperCase());
 
@@ -188,7 +189,7 @@ function sHoje() {
   const w = st.next;
   sportShell('hoje', `
     <div class="sp-top"><div class="brand">VITALIS</div><span class="chip">${esc(my.patient.goal || 'VitaFlow 90D')}</span></div>
-    <section class="hero"><svg class="stripes" viewBox="0 0 200 200" aria-hidden="true">${[0, 1, 2, 3, 4].map(i => `<path d="M${i * 40 - 60} 220 L${i * 40 + 80} -20" stroke="#B99B5E" stroke-width="16"/>`).join('')}</svg>
+    <section class="hero"><svg class="stripes" viewBox="0 0 200 200" aria-hidden="true">${[0, 1, 2, 3, 4].map(i => `<path d="M${i * 40 - 60} 220 L${i * 40 + 80} -20" stroke="#000" stroke-width="16"/>`).join('')}</svg>
       <div class="lbl">Bora, ${esc(name)}. VitaFlow 90D</div>
       <div class="big">DIA ${st.dayN}<small>/90</small></div>
       <div class="bar90"><i style="width:${(st.dayN / 90 * 100).toFixed(1)}%"></i></div>
@@ -197,7 +198,7 @@ function sHoje() {
     ${st.todayData && st.todayData.sint && st.todayData.sint.some(s => REDS.includes(s)) ? emergHTML() : ''}
     <section class="streak"><div class="n">${st.streak}</div><div><b>${st.streak === 1 ? 'dia seguido' : 'dias seguidos'}</b><span>${st.todayDone ? 'Hoje já registrado' : 'Registre hoje para manter'}</span></div>
       <div class="dots" aria-label="Últimos 7 dias">${st.last7.map(d => `<i class="${st.byDate[d] ? 'on' : ''} ${d === today() ? 'today' : ''}" title="${WD[new Date(d + 'T12:00').getDay()]} ${fmtD(d)}"></i>`).join('')}</div></section>
-    <div class="rings">${ring(st.treinos, 4, 'treinos/7d', `${st.treinos}/4`, '#C9A962')}${ring(st.plano, 7, 'no plano', `${st.plano}/7`, '#7E9A80')}${ring(st.sono, 8, 'sono médio', st.sono == null ? '–' : nf(st.sono) + 'h', '#8fa3d8')}${ring(st.agua, 8, 'copos/dia', st.agua == null ? '–' : nf(st.agua, 0), '#5fa8d3')}</div>
+    <div class="rings">${ring(st.treinos, 4, 'treinos/7d', `${st.treinos}/4`, '#FFD400')}${ring(st.plano, 7, 'no plano', `${st.plano}/7`, '#FFFFFF')}${ring(st.sono, 8, 'sono médio', st.sono == null ? '–' : nf(st.sono) + 'h', '#FFD400')}${ring(st.agua, 8, 'copos/dia', st.agua == null ? '–' : nf(st.agua, 0), '#FFFFFF')}</div>
     <a class="btn ${st.todayDone ? 'ghost' : 'gold'} block" href="#/diario" style="margin-bottom:14px">${st.todayDone ? 'Editar o registro de hoje' : 'Registrar meu dia'}</a>
     <div class="card"><h3>Treino de hoje</h3>${w ? `<button class="wo next" data-wid="${esc(w.id)}"><span class="lt">${letterOf(w)}</span><span><b>${esc(w.name)}</b><span>${esc(w.focus || '')}${w.focus ? ' · ' : ''}${w.exercises.length} exercícios</span></span><span class="go">COMEÇAR</span></button>` : '<p class="sub" style="margin:0">Seu personal ainda vai montar sua ficha de treino.</p>'}</div>
     ${lastMsg ? `<div class="card"><h3>Recado da equipe</h3><p style="margin:0 0 6px">${esc(lastMsg.text)}</p><p class="sub" style="margin:0">${esc(ROLE[lastMsg.role] || '')} · ${fmtDT(lastMsg.created_at)}</p></div>` : ''}`);
@@ -226,7 +227,7 @@ function sSessao() {
   const total = w.exercises.reduce((a, e) => a + e.sets, 0), done = Object.values(S.session.done).reduce((a, arr) => a + arr.filter(Boolean).length, 0);
   sportShell('treino', `<div class="sp-top"><a href="#/treino" class="chip">Voltar</a><span class="chip">${done}/${total} séries</span></div>
     <h1 class="pagehd">${esc(w.name)}<small>${esc(w.focus || '')}</small></h1>
-    <div class="bar90" style="margin-top:0;background:#1c201c"><i style="width:${total ? (done / total * 100).toFixed(0) : 0}%"></i></div>
+    <div class="bar90 dark" style="margin-top:0;background:#1a1a1a"><i style="width:${total ? (done / total * 100).toFixed(0) : 0}%"></i></div>
     ${w.exercises.map((e, i) => { const ds = S.session.done[i] || []; const all = ds.filter(Boolean).length >= e.sets; return `<section class="ex ${all ? 'done' : ''}"><div class="ex-h"><span class="n">${i + 1}</span><div><b>${esc(e.name)}</b><span>${e.sets} × ${esc(e.reps)}${e.load ? ' · ' + esc(e.load) : ''}${e.rest ? ' · descanso ' + e.rest + 's' : ''}${e.group ? ' · ' + esc(e.group) : ''}</span>${e.notes ? `<span style="display:block;margin-top:4px">${esc(e.notes)}</span>` : ''}</div></div>
       <div class="sets">${Array.from({ length: e.sets }, (_, s) => `<button class="${ds[s] ? 'on' : ''}" data-ex="${i}" data-s="${s}" data-rest="${e.rest}" aria-pressed="${!!ds[s]}" aria-label="Série ${s + 1} de ${esc(e.name)}">${s + 1}</button>`).join('')}</div></section>`; }).join('')}
     <button class="btn gold block" id="finish" style="margin-top:6px">Concluir treino</button>`);
@@ -505,12 +506,12 @@ function workoutModal(w, d) {
 }
 function tpMsgs(d) {
   if (!d.patient.user_id) return `<div class="panel"><h2>Paciente ainda sem app</h2><p style="margin:0">As mensagens chegam ao paciente depois que ele criar a conta.</p></div>`;
-  return `<div class="panel" style="max-width:760px"><div>${[...d.messages].reverse().map(m => `<div style="padding:10px 12px;border-radius:12px;margin-bottom:8px;max-width:85%;overflow-wrap:anywhere;${m.from_patient ? 'background:#f3efe4' : 'background:#e9eee9;margin-left:auto'}"><div style="font-size:13px;color:var(--mut)">${m.from_patient ? 'Paciente' : esc((ROLE[m.role] || '') + ' · ' + (m.author || ''))} · ${fmtDT(m.created_at)}</div>${esc(m.text)}</div>`).join('') || '<p style="color:var(--mut)">Nenhuma mensagem.</p>'}</div>
+  return `<div class="panel" style="max-width:760px"><div>${[...d.messages].reverse().map(m => `<div style="padding:10px 12px;border-radius:12px;margin-bottom:8px;max-width:85%;overflow-wrap:anywhere;${m.from_patient ? 'background:#ececE6' : 'background:#FFD400;margin-left:auto'}"><div style="font-size:13px;color:var(--mut)">${m.from_patient ? 'Paciente' : esc((ROLE[m.role] || '') + ' · ' + (m.author || ''))} · ${fmtDT(m.created_at)}</div>${esc(m.text)}</div>`).join('') || '<p style="color:var(--mut)">Nenhuma mensagem.</p>'}</div>
     <form id="tmF" novalidate style="margin-top:12px"><label class="f" for="tmT">Mensagem para o paciente<textarea id="tmT" maxlength="2000"></textarea></label><button class="btn green" type="submit">Enviar ao app do paciente</button></form></div>`;
 }
 function bindMsgs() { const f = $('#tmF'); if (!f) return; f.onsubmit = async e => { e.preventDefault(); try { await api('POST', `/api/patients/${S.pat.patient.id}/messages`, { text: $('#tmT').value }); toast('Mensagem enviada'); await refreshPat(); } catch (err) { toast(err.message, 1); } }; }
 function tpTarefas(d) {
-  return `<div class="grid2"><div class="panel"><h2>Tarefas</h2><ul class="tl">${d.tasks.map(t => `<li style="display:flex;gap:10px;align-items:flex-start"><input type="checkbox" data-tk="${esc(t.id)}" ${t.done ? 'checked' : ''} style="width:22px;height:22px;accent-color:#4E5B4F;flex:none" aria-label="Concluída"><div><span style="${t.done ? 'text-decoration:line-through;color:var(--mut)' : ''}">${esc(t.title)}</span><div class="m">${esc(ROLE[t.role])}${t.due ? ' · até ' + fmtD(t.due) : ''}${t.done ? ' · feita por ' + esc(t.done_name || '') : ''}</div></div></li>`).join('') || '<li style="color:var(--mut)">Nenhuma tarefa.</li>'}</ul>
+  return `<div class="grid2"><div class="panel"><h2>Tarefas</h2><ul class="tl">${d.tasks.map(t => `<li style="display:flex;gap:10px;align-items:flex-start"><input type="checkbox" data-tk="${esc(t.id)}" ${t.done ? 'checked' : ''} style="width:22px;height:22px;accent-color:#000;flex:none" aria-label="Concluída"><div><span style="${t.done ? 'text-decoration:line-through;color:var(--mut)' : ''}">${esc(t.title)}</span><div class="m">${esc(ROLE[t.role])}${t.due ? ' · até ' + fmtD(t.due) : ''}${t.done ? ' · feita por ' + esc(t.done_name || '') : ''}</div></div></li>`).join('') || '<li style="color:var(--mut)">Nenhuma tarefa.</li>'}</ul>
     <form id="tkF" novalidate style="margin-top:12px"><label class="f" for="tkT">Nova tarefa<input id="tkT" maxlength="200" placeholder="Ex.: revisar exames e definir conduta"></label><div class="fields"><label class="f" for="tkR">Responsável<select id="tkR">${['medico', 'nutri', 'personal', 'admin'].map(r => `<option value="${r}" ${S.me.role === r ? 'selected' : ''}>${ROLE[r]}</option>`).join('')}</select></label><label class="f" for="tkD">Prazo<input id="tkD" type="date"></label></div><button class="btn green" type="submit">Adicionar tarefa</button></form></div>
     <div class="panel"><h2>Sinalizar a equipe</h2><ul class="tl">${d.flags.map(f => `<li><div class="row" style="justify-content:space-between">${sevTag(f.sev)}${f.resolved ? '<span class="tag ok">Resolvido</span>' : `<button class="link" data-fl="${esc(f.id)}">marcar resolvido</button>`}</div><div style="margin-top:4px">${esc(f.text)}</div><div class="m">${esc(ROLE[f.role] || '')} · ${esc(f.author || '')} · ${fmtDT(f.created_at)}</div></li>`).join('') || '<li style="color:var(--mut)">Nenhuma sinalização.</li>'}</ul>
     <form id="flF" novalidate style="margin-top:12px"><label class="f" for="flT">Motivo<input id="flT" maxlength="500" placeholder="Ex.: queixa de tontura após treino"></label><label class="f" for="flS">Gravidade<select id="flS"><option value="mod">Moderado</option><option value="high">Alto</option><option value="crit">Crítico</option></select></label><button class="btn green" type="submit">Sinalizar</button></form></div></div>`;
@@ -538,7 +539,7 @@ function bindDados(d) {
 async function tTarefas() {
   teamShell('tarefas', '<p>Carregando…</p>');
   try { const t = await api('GET', '/api/tasks');
-    teamShell('tarefas', `<div class="hd"><div><h1>Minhas tarefas</h1><p>${S.me.role === 'admin' ? 'Todas as tarefas abertas da equipe' : 'Tarefas abertas para ' + esc(ROLE[S.me.role])}</p></div></div><div class="panel"><ul class="tl">${t.map(x => `<li style="display:flex;gap:10px;align-items:flex-start"><input type="checkbox" data-tk="${esc(x.id)}" style="width:22px;height:22px;accent-color:#4E5B4F;flex:none" aria-label="Concluir"><div>${esc(x.title)}<div class="m">${x.code ? `<a href="#/p/${esc(x.patient_id)}/tarefas">${esc(x.code)}</a> · ` : ''}${esc(ROLE[x.role])}${x.due ? ' · até ' + fmtD(x.due) + (x.due < today() ? ' <span class="tag crit">vencida</span>' : '') : ''}</div></div></li>`).join('') || '<li style="color:var(--mut)">Nada pendente.</li>'}</ul></div>`);
+    teamShell('tarefas', `<div class="hd"><div><h1>Minhas tarefas</h1><p>${S.me.role === 'admin' ? 'Todas as tarefas abertas da equipe' : 'Tarefas abertas para ' + esc(ROLE[S.me.role])}</p></div></div><div class="panel"><ul class="tl">${t.map(x => `<li style="display:flex;gap:10px;align-items:flex-start"><input type="checkbox" data-tk="${esc(x.id)}" style="width:22px;height:22px;accent-color:#000;flex:none" aria-label="Concluir"><div>${esc(x.title)}<div class="m">${x.code ? `<a href="#/p/${esc(x.patient_id)}/tarefas">${esc(x.code)}</a> · ` : ''}${esc(ROLE[x.role])}${x.due ? ' · até ' + fmtD(x.due) + (x.due < today() ? ' <span class="tag crit">vencida</span>' : '') : ''}</div></div></li>`).join('') || '<li style="color:var(--mut)">Nada pendente.</li>'}</ul></div>`);
     app.querySelectorAll('[data-tk]').forEach(c => { c.onchange = async () => { try { await api('PATCH', '/api/tasks/' + c.dataset.tk, { done: true }); toast('Tarefa concluída'); tTarefas(); } catch (e) { toast(e.message, 1); } }; });
   } catch (e) { teamShell('tarefas', `<p class="err">${esc(e.message)}</p>`); }
 }
