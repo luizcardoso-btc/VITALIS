@@ -387,7 +387,12 @@ async function boot() {
     else console.warn('Nenhuma conta de gestão: defina ADMIN_EMAIL e ADMIN_PASSWORD e reinicie.');
   }
   await q('delete from sessions where expires_at<now()');
-  app.listen(PORT, () => console.log('Vitalis no ar na porta', PORT));
+  // Railway injeta PORT; também atende 3000/8080 para o caso de o domínio ter sido gerado com outra porta-alvo.
+  const ports = [...new Set([Number(PORT), 3000, 8080])];
+  for (const p of ports) {
+    app.listen(p, () => console.log('Vitalis no ar na porta', p))
+      .on('error', e => console.warn('Porta', p, 'indisponível:', e.code));
+  }
 }
 if (require.main === module) boot().catch(e => { console.error('Falha ao iniciar:', e); process.exit(1); });
 module.exports = { app, boot, pool };
