@@ -1,0 +1,10 @@
+{
+  "name": "Vitalis · VitaFlow 90D",
+  "short_name": "Vitalis",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#0B0D0B",
+  "theme_color": "#0B0D0B",
+  "lang": "pt-BR",
+  "icons": [{ "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable" }]
+}
